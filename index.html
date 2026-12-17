@@ -1795,7 +1795,7 @@ const DEFAULT_PROFILE = {
 function loadProfile() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {const next=structuredClone(DEFAULT_PROFILE);const prev=JSON.parse(localStorage.getItem('mineletras-v1')||'null');if(prev){next.stars=Number(prev.stars)||0;next.settings.voiceVolume=prev.settings?.voice===false?0:Number(prev.settings?.volume??.65);next.settings.reducedMotion=!!prev.settings?.calm;next.settings.uppercaseOnly=!prev.settings?.lower;next.settings.idleHintSeconds=Number(prev.settings?.idle??10);for(const [id,stat] of Object.entries(prev.stats||{})){const [level,index]=id.split('-').map(Number);const words=OFFICIAL_WORDS.filter(w=>w.level===['easy','medium','hard'][level]);/* old catalogue differs, retain raw legacy stats separately */}next.legacyStats=prev.stats||{};}return next;}
+    if (!raw) {const next=structuredClone(DEFAULT_PROFILE);const prev=JSON.parse(localStorage.getItem('mineletras-v1')||'null');if(prev){next.stars=Number(prev.stars)||0;next.settings.voiceVolume=prev.settings?.voice===false?0:Number(prev.settings?.volume??.65);next.settings.reducedMotion=!!prev.settings?.calm;next.settings.uppercaseOnly=!prev.settings?.lower;next.settings.idleHintSeconds=Number(prev.settings?.idle??10);next.legacyStats=prev.stats||{};}return next;}
     const parsed = JSON.parse(raw);
     return {
       ...structuredClone(DEFAULT_PROFILE),
@@ -1808,6 +1808,7 @@ function loadProfile() {
 }
 
 let profile = loadProfile();
+try{if(!localStorage.getItem(STORAGE_KEY))localStorage.setItem(STORAGE_KEY,JSON.stringify(profile))}catch(e){}
 for(const key of Object.keys(AudioEngine)){if(typeof AudioEngine[key]==='function'){const fn=AudioEngine[key];AudioEngine[key]=function(...args){try{return fn.apply(this,args)}catch(e){}}}}
 
 function saveProfile() {
@@ -1953,7 +1954,7 @@ function beginWordChallenge() {
   // Show bonus ore button when pickaxe hasn't been used in this encounter
   document.getElementById('bonus-ore-btn').classList.toggle('visible', !game.pickaxeUsedInEncounter);
 
-  setTimeout(() => speakCurrentWord(), 250);
+  const epoch=runEpoch;const word=game.currentWord;setTimeout(() => {if(epoch===runEpoch&&game.state==='CHALLENGE'&&game.currentWord===word)speakCurrentWord()}, 250);
   resetIdleTimer();
 }
 
@@ -2021,8 +2022,8 @@ function handleLetterInput(rawChar, fromPhysical = false) {
 function triggerLetterHint(isAuto = false) {
   if (game.state !== 'CHALLENGE' || !game.currentWord) return;
   const expected = profile.settings.tolerantAccents ? normalizeChar(game.currentWord.word[game.cursorIndex]) : game.currentWord.word[game.cursorIndex];
+  if(game.highlightedKey!==expected || !isAuto) game.hintsUsed++;
   game.highlightedKey = expected;
-  if (!isAuto) game.hintsUsed++;
   renderKeyboard();
   AudioEngine.speak(expected);
 }
@@ -2035,6 +2036,7 @@ function useLightPotion() {
 function useTNT() {
   if (game.state !== 'CHALLENGE' || !game.currentWord || profile.tntCount <= 0) return;
   profile.tntCount--;
+  game.hintsUsed++;
   saveProfile();
   AudioEngine.sfxTNT();
   spawnConfetti('#EF4444');
@@ -2072,7 +2074,8 @@ function usePeek() {
   if (game.state !== 'CHALLENGE') return;
   game.peekActive = true;
   renderWordBoard();
-  setTimeout(() => {
+  const epoch=runEpoch,word=game.currentWord;setTimeout(() => {
+    if(epoch!==runEpoch||game.currentWord!==word||game.state!=='CHALLENGE')return;
     game.peekActive = false;
     renderWordBoard();
   }, 2200);
@@ -2209,7 +2212,7 @@ function resetIdleTimer() {
   if (sec <= 0 || game.state !== 'CHALLENGE') return;
   game.idleTimer = setTimeout(() => {
     if (game.state === 'CHALLENGE') {
-      game.highlightedKey = normalizeChar(game.currentWord.word[game.cursorIndex]);
+      const expected=profile.settings.tolerantAccents ? normalizeChar(game.currentWord.word[game.cursorIndex]) : game.currentWord.word[game.cursorIndex];if(game.highlightedKey!==expected)game.hintsUsed++;game.highlightedKey=expected;
       renderKeyboard();
     }
   }, sec * 1000);
@@ -2299,9 +2302,10 @@ function renderWordBoard(accentGlowIdx = -1) {
     if (isCurrent) classes.push('current');
     if (idx === accentGlowIdx) classes.push('accent-glow');
 
+    const displayChar=profile.settings.uppercaseOnly?ch:ch.toLowerCase();
     const content = isFilled
-      ? ch
-      : (showGhost ? `<span class="ghost-char">${ch}</span>` : '');
+      ? displayChar
+      : (showGhost ? `<span class="ghost-char">${displayChar}</span>` : '');
     return `<div class="${classes.join(' ')}">${content}</div>`;
   }).join('');
 }
@@ -2345,7 +2349,7 @@ function renderKeyboard() {
         if (mode === 'FILTERED') cls.push('filtered-key');
         if (VOWELS.has(k)) cls.push('vowel');
         if (game.highlightedKey === k) cls.push('key-hint');
-        return `<button class="${cls.join(' ')}" data-key="${k}" onclick="handleLetterInput('${k}')">${k}</button>`;
+        return `<button class="${cls.join(' ')}" data-key="${k}" onclick="handleLetterInput('${k}')" aria-label="Letra ${k}">${profile.settings.uppercaseOnly?k:k.toLowerCase()}</button>`;
       }).join('')}
     </div>
   `).join('');
@@ -2657,6 +2661,6 @@ applyGlobalSensoryClasses();
 renderHome();
 </script>
 <section class="intro-overlay" id="intro-overlay" hidden aria-label="Introdução"><h1>Giovana, sua aventura vai começar!</h1><video id="intro-video" playsinline controls preload="none"></video><p id="intro-status" role="status">Preparando sua aventura…</p><button class="mc-btn green" id="intro-begin" hidden>▶ Clique aqui para começar</button><button class="mc-btn" id="intro-skip">Pular introdução ➜</button></section><script>
-let introEpoch=0,introURL=null;async function openIntro(biome){const epoch=++introEpoch,overlay=document.getElementById('intro-overlay'),v=document.getElementById('intro-video'),status=document.getElementById('intro-status'),begin=document.getElementById('intro-begin'),skip=document.getElementById('intro-skip');overlay.hidden=false;begin.hidden=true;skip.hidden=false;status.textContent='Preparando sua aventura…';function finish(){introEpoch++;v.pause();v.removeAttribute('src');v.load();if(introURL)URL.revokeObjectURL(introURL);introURL=null;overlay.hidden=true;startBiome(biome)}begin.onclick=skip.onclick=finish;function ready(msg){if(epoch!==introEpoch)return;status.textContent=msg;begin.hidden=false;skip.hidden=true;begin.focus()}v.onended=()=>ready('Agora é a sua vez de explorar!');v.onerror=()=>ready('O vídeo não carregou. Você já pode começar!');try{const parts=await Promise.all(Array.from({length:9},(_,i)=>fetch('./media/intro-'+i+'.bin').then(r=>{if(!r.ok)throw Error('video');return r.arrayBuffer()})));if(epoch!==introEpoch)return;const blob=new Blob(parts,{type:'video/mp4'});if(blob.size!==8087988)throw Error('video incompleto');introURL=URL.createObjectURL(blob);v.src=introURL;status.textContent='Sua história começa aqui!';try{await v.play()}catch(e){if(epoch===introEpoch)status.textContent='Toque no vídeo para assistir.'}}catch(e){ready('O vídeo não carregou. Você já pode começar!')}}if(location.protocol.startsWith('http')&&'serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
+let introEpoch=0,introURL=null;async function openIntro(biome){const epoch=++introEpoch,overlay=document.getElementById('intro-overlay'),v=document.getElementById('intro-video'),status=document.getElementById('intro-status'),begin=document.getElementById('intro-begin'),skip=document.getElementById('intro-skip');overlay.hidden=false;begin.hidden=true;skip.hidden=false;status.textContent='Preparando sua aventura…';function finish(){introEpoch++;v.pause();v.removeAttribute('src');v.load();if(introURL)URL.revokeObjectURL(introURL);introURL=null;overlay.hidden=true;startBiome(biome)}begin.onclick=skip.onclick=finish;function ready(msg){if(epoch!==introEpoch)return;status.textContent=msg;begin.hidden=false;skip.hidden=true;begin.focus()}v.onended=()=>ready('Agora é a sua vez de explorar!');v.onerror=()=>ready('O vídeo não carregou. Você já pode começar!');try{const parts=await Promise.all(Array.from({length:9},(_,i)=>fetch('./media/intro-'+i+'.bin').then(r=>{if(!r.ok)throw Error('video');return r.arrayBuffer()})));if(epoch!==introEpoch)return;const blob=new Blob(parts,{type:'video/mp4'});if(blob.size!==8087988)throw Error('video incompleto');introURL=URL.createObjectURL(blob);v.src=introURL;status.textContent='Sua história começa aqui!';try{await v.play()}catch(e){if(epoch===introEpoch)status.textContent='Toque no vídeo para assistir.'}}catch(e){ready('O vídeo não carregou. Você já pode começar!')}}if(location.protocol.startsWith('http')&&'serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{});
 </script></body>
 </html>
